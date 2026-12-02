@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EmoGo · Data Dashboard</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.js"></script>
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #ffffff; --ink: #1d2330; --muted: #6b7385; --line: #e3e6ec;
+    --accent: #2f6fd6; --ok: #1f8a5b; --bad: #c2453d;
+    --m1: #c2453d; --m2: #e0884a; --m3: #c9ad3c; --m4: #6aa86a; --m5: #1f8a5b;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans TC", sans-serif; background: var(--bg); color: var(--ink); }
+  header { background: var(--card); border-bottom: 1px solid var(--line); padding: 18px 28px; display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; }
+  h1 { font-size: 20px; margin: 0; }
+  header p { margin: 2px 0 0; color: var(--muted); font-size: 13px; }
+  .controls { display: flex; gap: 8px; align-items: center; }
+  select, button, .btn { font: inherit; font-size: 14px; padding: 7px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--ink); cursor: pointer; text-decoration: none; }
+  .btn.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  main { max-width: 1200px; margin: 0 auto; padding: 24px 28px 60px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; }
+  @media (max-width: 600px) { main { padding: 16px 14px 40px; } header { padding: 14px; } }
+  main > *, .grid2 > *, .grid3 > * { min-width: 0; }
+  .table-scroll { overflow-x: auto; }
+  section.card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px; }
+  h2 { font-size: 15px; margin: 0 0 12px; }
+  .grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+  @media (max-width: 860px) { .grid3, .grid2 { grid-template-columns: 1fr; } }
+  .req { border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; background: var(--card); }
+  .req .top { display: flex; justify-content: space-between; align-items: baseline; }
+  .req .kind { font-weight: 600; }
+  .badge { font-size: 12px; padding: 2px 9px; border-radius: 99px; font-weight: 600; }
+  .badge.ok { background: #e3f4ec; color: var(--ok); }
+  .badge.bad { background: #fbe9e7; color: var(--bad); }
+  .req .count { font-size: 32px; font-weight: 700; margin: 6px 0 2px; }
+  .req dl { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; margin: 8px 0 0; font-size: 13px; }
+  .req dt { color: var(--muted); }
+  .req dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+  .overall { font-size: 14px; color: var(--muted); margin: 0 0 12px; }
+  .downloads { display: flex; flex-wrap: wrap; gap: 8px; }
+  #map { height: 340px; border-radius: 8px; }
+  .chart-wrap { position: relative; height: 340px; }
+  .legend { display: flex; gap: 12px; font-size: 12px; color: var(--muted); margin-top: 8px; flex-wrap: wrap; }
+  .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; vertical-align: -1px; }
+  .moments { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 14px; }
+  .moment { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--card); }
+  .moment video { width: 100%; aspect-ratio: 3 / 4; object-fit: cover; background: #111; display: block; }
+  .moment .novideo { aspect-ratio: 3 / 4; display: grid; place-items: center; background: #eef0f4; color: var(--muted); font-size: 13px; }
+  .moment .body { padding: 10px 12px; font-size: 13px; display: grid; gap: 4px; }
+  .moment .when { font-weight: 600; font-size: 14px; }
+  .moment .muted { color: var(--muted); }
+  .mood-pill { display: inline-block; color: #fff; border-radius: 6px; padding: 0 7px; font-weight: 600; margin-right: 4px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--line); }
+  th { color: var(--muted); font-weight: 500; }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .status-row { display: flex; gap: 28px; flex-wrap: wrap; margin-bottom: 12px; font-size: 14px; }
+  .status-row b { display: block; font-size: 20px; }
+  .bar { height: 8px; background: #eef0f4; border-radius: 99px; overflow: hidden; width: 180px; margin-top: 6px; }
+  .bar > div { height: 100%; background: var(--accent); }
+  .empty { color: var(--muted); font-size: 14px; padding: 12px 0; }
+  .s2xx { color: var(--ok); } .s4xx, .s5xx { color: var(--bad); }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>EmoGo · Data Dashboard</h1>
+    <p>Experience-sampling data collected by the EmoGo app. Times shown in Taiwan time (UTC+8).</p>
+  </div>
+  <div class="controls">
+    <label for="device" class="muted" style="font-size:13px;color:var(--muted)">Device</label>
+    <select id="device"><option value="">All devices</option></select>
+    <button id="refresh" type="button">Refresh</button>
+  </div>
+</header>
+
+<main>
+  <section>
+    <p class="overall" id="overall">Loading…</p>
+    <div class="grid3" id="req-cards"></div>
+  </section>
+
+  <section class="card">
+    <h2>Download data</h2>
+    <div class="downloads">
+      <a class="btn primary" data-href="/export/all.zip">Download everything (.zip — CSVs + videos)</a>
+      <a class="btn" data-href="/export/vlogs.csv">vlogs.csv</a>
+      <a class="btn" data-href="/export/sentiments.csv">sentiments.csv</a>
+      <a class="btn" data-href="/export/gps.csv">gps.csv</a>
+      <a class="btn" data-href="/export/all.json">all.json</a>
+      <a class="btn" href="/docs" target="_blank" rel="noopener">API docs</a>
+    </div>
+  </section>
+
+  <div class="grid2">
+    <section class="card">
+      <h2>Where — GPS points, coloured by mood</h2>
+      <div id="map"></div>
+      <div class="legend" id="legend"></div>
+    </section>
+    <section class="card">
+      <h2>Mood over time</h2>
+      <div class="chart-wrap" id="chart-box"><canvas id="chart"></canvas></div>
+    </section>
+  </div>
+
+  <section class="card">
+    <h2>Moments <span class="muted" id="moment-count" style="font-weight:400;color:var(--muted)"></span></h2>
+    <div class="moments" id="moments"></div>
+  </section>
+
+  <section class="card">
+    <h2>Backend status</h2>
+    <div class="status-row" id="server-row"></div>
+    <div class="table-scroll">
+      <table>
+        <thead><tr><th>Time</th><th>Method</th><th>Path</th><th>Status</th><th class="num">ms</th></tr></thead>
+        <tbody id="requests"></tbody>
+      </table>
+    </div>
+  </section>
+</main>
+
+<script>
+const MOOD = {
+  1: { color: getComputedStyle(document.documentElement).getPropertyValue('--m1').trim(), word: 'Very negative' },
+  2: { color: getComputedStyle(document.documentElement).getPropertyValue('--m2').trim(), word: 'Negative' },
+  3: { color: getComputedStyle(document.documentElement).getPropertyValue('--m3').trim(), word: 'Neutral' },
+  4: { color: getComputedStyle(document.documentElement).getPropertyValue('--m4').trim(), word: 'Positive' },
+  5: { color: getComputedStyle(document.documentElement).getPropertyValue('--m5').trim(), word: 'Very positive' },
+};
+const NO_MOOD = '#8a90a0';
+const KIND_LABEL = { vlogs: 'Vlogs', sentiments: 'Sentiments', gps: 'GPS coordinates' };
+const fmt = new Intl.DateTimeFormat('zh-TW', { timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false });
+const fmtShort = new Intl.DateTimeFormat('zh-TW', { timeZone: 'Asia/Taipei', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false });
+const fmtTime = new Intl.DateTimeFormat('zh-TW', { timeZone: 'Asia/Taipei', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+const when = (iso) => iso ? fmt.format(new Date(iso)) : '—';
+
+const el = (tag, props = {}, ...children) => {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k === 'class') node.className = v;
+    else if (k === 'style') node.style.cssText = v;
+    else node.setAttribute(k, v);
+  }
+  for (const c of children) if (c != null) node.append(c);
+  return node;
+};
+
+const deviceSelect = document.getElementById('device');
+const query = () => deviceSelect.value ? `?device_id=${encodeURIComponent(deviceSelect.value)}` : '';
+const getJSON = async (path) => { const r = await fetch(path); if (!r.ok) throw new Error(`${path} → ${r.status}`); return r.json(); };
+
+let map, markersLayer, chart;
+
+function renderRequirements(stats) {
+  const wrap = document.getElementById('req-cards');
+  wrap.replaceChildren();
+  for (const kind of ['vlogs', 'sentiments', 'gps']) {
+    const s = stats[kind];
+    const ok = s.requirement_met;
+    wrap.append(el('div', { class: 'req' },
+      el('div', { class: 'top' },
+        el('span', { class: 'kind' }, KIND_LABEL[kind]),
+        el('span', { class: `badge ${ok ? 'ok' : 'bad'}` }, ok ? '✓ Requirement met' : 'Not yet')),
+      el('div', { class: 'count' }, String(s.count)),
+      el('dl', {},
+        el('dt', {}, 'First record'), el('dd', {}, when(s.first)),
+        el('dt', {}, 'Last record'), el('dd', {}, when(s.last)),
+        el('dt', {}, 'T_last − T_first'), el('dd', {}, `${s.span_hours.toFixed(1)} h`),
+      )));
+  }
+  document.getElementById('overall').textContent = stats.all_requirements_met
+    ? `✓ All three data types have ${stats.required_records}+ records spanning more than ${stats.required_span_hours} hours.`
+    : `Requirement: ${stats.required_records}+ records per data type, with T_last − T_first > ${stats.required_span_hours} hours.`;
+
+  const current = deviceSelect.value;
+  deviceSelect.replaceChildren(el('option', { value: '' }, 'All devices'));
+  for (const d of stats.devices) deviceSelect.append(el('option', { value: d }, d));
+  deviceSelect.value = stats.devices.includes(current) ? current : '';
+}
+
+function renderDownloads() {
+  for (const a of document.querySelectorAll('[data-href]')) a.href = a.dataset.href + query();
+}
+
+function moodOf(moment) { return moment.sentiment ? moment.sentiment.score : null; }
+
+function renderMap(moments) {
+  if (!map) {
+    map = L.map('map', { scrollWheelZoom: false }).setView([25.0174, 121.5397], 13);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap contributors' }).addTo(map);
+    markersLayer = L.layerGroup().addTo(map);
+    const legend = document.getElementById('legend');
+    for (const [score, m] of Object.entries(MOOD)) legend.append(el('span', {}, el('span', { class: 'dot', style: `background:${m.color}` }), `${score} ${m.word}`));
+    legend.append(el('span', {}, el('span', { class: 'dot', style: `background:${NO_MOOD}` }), 'No mood'));
+  }
+  markersLayer.clearLayers();
+  const pts = [];
+  for (const m of moments) {
+    if (!m.gps) continue;
+    const score = moodOf(m);
+    const latlng = [m.gps.lat, m.gps.lng];
+    pts.push(latlng);
+    const popup = el('div', {},
+      el('b', {}, when(m.recorded_at)), el('br'),
+      score ? `Mood ${score} – ${MOOD[score].word}` : 'No mood recorded', el('br'),
+      `${m.gps.lat.toFixed(5)}, ${m.gps.lng.toFixed(5)}`);
+    L.circleMarker(latlng, { radius: 8, color: '#fff', weight: 2, fillColor: score ? MOOD[score].color : NO_MOOD, fillOpacity: 0.9 })
+      .bindPopup(popup).addTo(markersLayer);
+  }
+  if (pts.length === 1) map.setView(pts[0], 15);
+  else if (pts.length > 1) map.fitBounds(pts, { padding: [30, 30], maxZoom: 16 });
+}
+
+function renderChart(moments) {
+  const data = moments.filter(m => m.sentiment).map(m => ({ x: new Date(m.sentiment.recorded_at).getTime(), y: m.sentiment.score }))
+    .sort((a, b) => a.x - b.x);
+  const colors = data.map(p => MOOD[p.y].color);
+  const cfg = {
+    type: 'line',
+    data: { datasets: [{ data, borderColor: '#9aa3b5', borderWidth: 1.5, pointBackgroundColor: colors, pointBorderColor: '#fff', pointRadius: 6, pointHoverRadius: 8, tension: 0 }] },
+    options: {
+      maintainAspectRatio: false,
+      plugins: { legend: { display: false }, tooltip: { callbacks: {
+        title: (items) => fmtShort.format(new Date(items[0].parsed.x)),
+        label: (item) => `Mood ${item.parsed.y} – ${MOOD[item.parsed.y].word}` } } },
+      scales: {
+        x: { type: 'linear', ticks: { maxTicksLimit: 6, callback: (v) => fmtShort.format(new Date(v)) }, grid: { color: '#eef0f4' } },
+        y: { min: 0.5, max: 5.5, afterBuildTicks: (axis) => { axis.ticks = [1, 2, 3, 4, 5].map(value => ({ value })); },
+             grid: { color: '#eef0f4' }, title: { display: true, text: 'Mood (1–5)' } },
+      },
+    },
+  };
+  if (chart) { chart.data = cfg.data; chart.update(); } else { chart = new Chart(document.getElementById('chart'), cfg); }
+}
+
+function renderMoments(moments) {
+  const wrap = document.getElementById('moments');
+  wrap.replaceChildren();
+  document.getElementById('moment-count').textContent = `(${moments.length})`;
+  if (!moments.length) { wrap.append(el('div', { class: 'empty' }, 'No data yet.')); return; }
+  for (const m of moments) {
+    const score = moodOf(m);
+    const media = m.vlog
+      ? el('video', { src: m.vlog.url + '#t=0.1', controls: '', preload: 'metadata', playsinline: '', muted: '' })
+      : el('div', { class: 'novideo' }, 'No vlog');
+    const mood = m.sentiment
+      ? el('div', {}, el('span', { class: 'mood-pill', style: `background:${MOOD[score].color}` }, String(score)), m.sentiment.label || MOOD[score].word)
+      : el('div', { class: 'muted' }, 'No mood recorded');
+    const note = m.sentiment && m.sentiment.note ? el('div', {}, `“${m.sentiment.note}”`) : null;
+    const place = m.gps ? el('div', { class: 'muted' }, `📍 ${m.gps.lat.toFixed(5)}, ${m.gps.lng.toFixed(5)}`) : el('div', { class: 'muted' }, 'No GPS');
+    const dl = m.vlog ? el('a', { href: m.vlog.url + '?download=true', class: 'muted' }, 'Download video') : null;
+    wrap.append(el('div', { class: 'moment' }, media,
+      el('div', { class: 'body' }, el('div', { class: 'when' }, when(m.recorded_at)), mood, note, place,
+        el('div', { class: 'muted' }, `Device: ${m.device_id}`), dl)));
+  }
+}
+
+function renderServer(s) {
+  const row = document.getElementById('server-row');
+  const up = s.uptime_seconds;
+  const upText = up >= 3600 ? `${(up / 3600).toFixed(1)} h` : `${Math.round(up / 60)} min`;
+  const pct = s.storage_mb != null ? Math.min(100, (s.storage_mb / s.storage_limit_mb) * 100) : 0;
+  row.replaceChildren(
+    el('div', {}, 'Database', el('b', { class: s.database_ok ? 's2xx' : 's5xx' }, s.database_ok ? 'Connected' : 'Unreachable')),
+    el('div', {}, 'Server uptime', el('b', {}, upText)),
+    el('div', {}, 'Storage used', el('b', {}, s.storage_mb != null ? `${s.storage_mb} / ${s.storage_limit_mb} MB` : '—'),
+      el('div', { class: 'bar' }, el('div', { style: `width:${pct}%` }))),
+  );
+  const tbody = document.getElementById('requests');
+  tbody.replaceChildren();
+  if (!s.recent_requests.length) { tbody.append(el('tr', {}, el('td', { colspan: '5', class: 'empty' }, 'No requests since the server started.'))); return; }
+  for (const r of s.recent_requests.slice(0, 15)) {
+    tbody.append(el('tr', {},
+      el('td', {}, fmtTime.format(new Date(r.at))), el('td', {}, r.method), el('td', {}, r.path),
+      el('td', { class: `s${String(r.status)[0]}xx` }, String(r.status)), el('td', { class: 'num' }, String(r.ms))));
+  }
+}
+
+// Each section renders on its own, so one failure (e.g. a CDN library that didn't load)
+// never blanks the rest of the page.
+function safely(sectionId, fn) {
+  try { fn(); } catch (err) {
+    const box = document.getElementById(sectionId);
+    if (box) box.replaceChildren(el('div', { class: 'empty' }, `Could not show this section: ${err.message}`));
+  }
+}
+
+async function load() {
+  let stats, moments, server;
+  try {
+    [stats, moments, server] = await Promise.all([
+      getJSON('/api/stats' + query()), getJSON('/api/moments' + query()), getJSON('/api/server')]);
+  } catch (err) {
+    document.getElementById('overall').textContent = `Could not load data: ${err.message}`;
+    return;
+  }
+  safely('req-cards', () => renderRequirements(stats));
+  renderDownloads();
+  safely('map', () => { if (typeof L === 'undefined') throw new Error('map library did not load'); renderMap(moments); });
+  safely('chart-box', () => { if (typeof Chart === 'undefined') throw new Error('chart library did not load'); renderChart(moments); });
+  safely('moments', () => renderMoments(moments));
+  safely('server-row', () => renderServer(server));
+}
+
+deviceSelect.addEventListener('change', load);
+document.getElementById('refresh').addEventListener('click', load);
+load();
+</script>
+</body>
+</html>
