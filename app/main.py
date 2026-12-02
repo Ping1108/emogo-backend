@@ -13,10 +13,14 @@ can safely retry after a network failure without creating duplicates.
 
 from __future__ import annotations
 
+import asyncio
 import csv
 import io
 import json
 import os
+import shutil
+import subprocess
+import tempfile
 import time
 import uuid
 import zipfile
@@ -132,6 +136,37 @@ async def upsert(kind: str, doc: dict[str, Any]) -> dict[str, Any]:
     return {"id": doc_id, "status": "stored"}
 
 
+def ffmpeg_exe() -> str | None:
+    try:
+        import imageio_ffmpeg  # ships a static ffmpeg binary, so it works on Render too
+
+        return imageio_ffmpeg.get_ffmpeg_exe()
+    except Exception:
+        return shutil.which("ffmpeg")
+
+
+def make_browser_playable(data: bytes, suffix: str) -> bytes | None:
+    """Re-encode the audio track to AAC in an MP4 container; the video track is copied untouched.
+
+    Android phones/emulators often record vlog audio as AMR-NB, which no browser can play,
+    so the dashboard would show the clip as silent. Returns None if conversion isn't possible.
+    """
+    exe = ffmpeg_exe()
+    if not exe:
+        return None
+    with tempfile.TemporaryDirectory() as tmp:
+        src, dst = Path(tmp) / f"in{suffix or '.mp4'}", Path(tmp) / "out.mp4"
+        src.write_bytes(data)
+        cmd = [exe, "-v", "error", "-y", "-i", str(src), "-map", "0:v:0", "-map", "0:a:0?",
+               "-c:v", "copy", "-c:a", "aac", "-b:a", "96k", "-ar", "44100", "-movflags", "+faststart", str(dst)]
+        try:
+            subprocess.run(cmd, check=True, capture_output=True, timeout=60)
+        except (subprocess.SubprocessError, OSError):
+            return None
+        out = dst.read_bytes() if dst.exists() else b""
+        return out or None
+
+
 async def fetch(kind: str, device_id: str | None, limit: int = 5000) -> list[dict[str, Any]]:
     cursor = db.database()[kind].find(device_filter(device_id)).sort("recorded_at", 1).limit(limit)
     return await cursor.to_list(None)
@@ -215,6 +250,12 @@ async def create_vlog(
         raise HTTPException(413, f"Video too large ({len(data)} bytes, limit {MAX_VLOG_BYTES}).")
     vlog_id = id or str(uuid.uuid4())
     filename = file.filename or f"{vlog_id}.mp4"
+    content_type = file.content_type or "video/mp4"
+    original_content_type = content_type
+    converted = await asyncio.to_thread(make_browser_playable, data, Path(filename).suffix.lower())
+    if converted:
+        data, content_type = converted, "video/mp4"
+        filename = Path(filename).with_suffix(".mp4").name
     database = db.database()
     await database["vlog_files"].update_one({"_id": vlog_id}, {"$set": {"data": data}}, upsert=True)
     return await upsert(
@@ -225,7 +266,9 @@ async def create_vlog(
             "moment_id": moment_id or vlog_id,
             "recorded_at": as_utc(recorded_at),
             "filename": filename,
-            "content_type": file.content_type or "video/mp4",
+            "content_type": content_type,
+            "original_content_type": original_content_type,
+            "audio_converted": bool(converted),
             "size": len(data),
             "duration_ms": duration_ms,
         },
@@ -459,6 +502,32 @@ async def delete_records(device_id: str, x_admin_token: str | None = Header(None
         res = await database[kind].delete_many({"device_id": device_id})
         deleted[kind] = res.deleted_count
     return {"device_id": device_id, "deleted": deleted}
+
+
+@app.post("/api/admin/convert-vlogs", tags=["admin"])
+async def convert_existing_vlogs(x_admin_token: str | None = Header(None)):
+    """Make vlogs uploaded before audio conversion existed playable with sound. Needs ADMIN_TOKEN."""
+    token = os.environ.get("ADMIN_TOKEN")
+    if not token or x_admin_token != token:
+        raise HTTPException(403, "Admin token missing or wrong.")
+    database = db.database()
+    converted_ids = []
+    for meta in await database["vlogs"].find({"audio_converted": {"$ne": True}}).to_list(None):
+        blob = await database["vlog_files"].find_one({"_id": meta["_id"]})
+        if not blob:
+            continue
+        out = await asyncio.to_thread(make_browser_playable, bytes(blob["data"]), Path(meta.get("filename", "")).suffix.lower())
+        if not out:
+            continue
+        await database["vlog_files"].update_one({"_id": meta["_id"]}, {"$set": {"data": out}})
+        await database["vlogs"].update_one(
+            {"_id": meta["_id"]},
+            {"$set": {"content_type": "video/mp4", "audio_converted": True, "size": len(out),
+                      "original_content_type": meta.get("content_type"),
+                      "filename": Path(meta.get("filename") or f"{meta['_id']}.mp4").with_suffix(".mp4").name}},
+        )
+        converted_ids.append(meta["_id"])
+    return {"converted": len(converted_ids)}
 
 
 # --------------------------------------------------------------------------- #

@@ -248,7 +248,7 @@ function renderMoments(moments) {
   for (const m of moments) {
     const score = moodOf(m);
     const media = m.vlog
-      ? el('video', { src: m.vlog.url + '#t=0.1', controls: '', preload: 'metadata', playsinline: '', muted: '' })
+      ? el('video', { src: m.vlog.url + '#t=0.1', controls: '', preload: 'metadata', playsinline: '' })
       : el('div', { class: 'novideo' }, 'No vlog');
     const mood = m.sentiment
       ? el('div', {}, el('span', { class: 'mood-pill', style: `background:${MOOD[score].color}` }, String(score)), m.sentiment.label || MOOD[score].word)
